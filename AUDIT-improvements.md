@@ -31,7 +31,7 @@ Scanned: all files in repo. Findings prioritized BUG > SECURITY > RELIABILITY > 
 |---|------|-------|-----|
 | S1 | deployment.yml | **No securityContext** — both containers run as root. openHAB image defaults to root | Add `runAsNonRoot: true`, `runAsUser: 9001` (openhab user), `fsGroup: 9001` |
 | S2 | deployment.yml | **No readOnlyRootFilesystem** — container root FS is writable | Add `readOnlyRootFilesystem: true` (mount writable dirs explicitly) |
-| S3 | services.yml:10 | **Hardcoded loadBalancerIP `192.168.0.22`** in Git — leaks internal network topology | Move to overlay/sealed-secret or use MetalLB IP pool annotation |
+| S3 | services.yml:10 | **Hardcoded loadBalancerIP `192.0.2.10`** in Git — leaks internal network topology | Move to overlay/sealed-secret or use MetalLB IP pool annotation |
 
 ---
 
@@ -58,7 +58,7 @@ Scanned: all files in repo. Findings prioritized BUG > SECURITY > RELIABILITY > 
 | M3 | `delete.sh` | **Force-deletes namespace finalizers without warning** — destructive, irreversible | Add `read -p "Confirm deletion of namespace mr-do-openhab? (yes/no)"` guard |
 | M4 | README.md | **Chat-log paste, not documentation** — contains German ChatGPT output, references non-existent files (`create-openhab-argocd.sh`, `openhab-argocd.md`), mixes languages | Rewrite as clean repo README |
 | M5 | whole repo | **No `.gitignore`** | Add one (ignore `*.swp`, `.env`, `*.bak`, etc.) |
-| M6 | pv.yml | **Hardcoded NFS server `mr0.local` + path** — not portable, can't reuse for other environments | Document as environment-specific or parameterize via Kustomize overlay |
+| M6 | pv.yml | **Hardcoded NFS server `nfs.example` + path** — not portable, can't reuse for other environments | Document as environment-specific or parameterize via Kustomize overlay |
 
 ---
 

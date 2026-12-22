@@ -22,7 +22,7 @@ Status: APPROVED, userdata part SUPERSEDED (2026-10, openHAB 5.2.1 upgrade)
 
 ## 1. Current state
 
-A single PersistentVolume (`mr-do-openhab-pv-data`, 4 GiB, NFS at `mr0.local:/srv/nfs4/homes/mr/openhab`) is shared by both containers in the pod via `subPath`:
+A single PersistentVolume (`mr-do-openhab-pv-data`, 4 GiB, NFS at `nfs.example:/srv/nfs/example/openhab`) is shared by both containers in the pod via `subPath`:
 
 | Container | Mount path | subPath | What it shadows |
 |-----------|-----------|---------|-----------------|

@@ -2,7 +2,9 @@
 
 After NFS fix and pod startup, openHAB will boot as a **fresh install** (all previous data was on a former node — deleted).
 
-## Step 1: Fix NFS (on mr0)
+Addresses and paths here are examples. The section "Placeholders" in the [README](README.md) shows where the real values are.
+
+## Step 1: Fix NFS (on the NFS server)
 
 ```bash
 sudo sed -i '/sdb1/d' /etc/fstab
@@ -21,7 +23,7 @@ kubectl get pods -n mr-do-openhab -w
 
 ## Step 3: openHAB Setup Wizard
 
-Open http://192.168.0.22 in browser:
+Open http://192.0.2.10 in browser:
 - Create admin user
 - Set location, timezone (Europe/Berlin)
 
@@ -96,7 +98,7 @@ Items {
 
 ## Step 9: Upload Sound Files
 
-Copy to NFS at /srv/nfs4/homes/mr/openhab/openhab/conf/sounds/:
+Copy to NFS at /srv/nfs/example/openhab/openhab/conf/sounds/:
 - alarm.mp3
 - doorbell.mp3
 - mario.mp3
@@ -105,5 +107,5 @@ Copy to NFS at /srv/nfs4/homes/mr/openhab/openhab/conf/sounds/:
 
 - Check MainUI shows all Things online
 - Test a rule manually
-- Verify MQTT: `mosquitto_sub -h 192.168.0.23 -t "#" -v`
+- Verify MQTT: `mosquitto_sub -h 192.0.2.11 -t "#" -v`
 - Verify persistence: check rrd4j charts in MainUI

@@ -13,20 +13,35 @@ Two **independent** applications, each with its own ArgoCD Application and Servi
 ArgoCD
   ├── Application: mr-do-openhab      → kubernetes/openhab/
   │     ├── Deployment (openhab/openhab:5.2.2-alpine, user 9001)
-  │     ├── Service (LoadBalancer 192.168.0.22)
+  │     ├── Service (LoadBalancer 192.0.2.10)
   │     ├── PV + PVC (4 GiB NFS)
   │     └── mounts: /openhab/conf/* per directory, /openhab/userdata complete
   │
   └── Application: mqtt  → kubernetes/mqtt/
         ├── Deployment (eclipse-mosquitto:2.1.2-alpine, user 1883)
         ├── ConfigMap (mosquitto.conf)
-        ├── Service (LoadBalancer 192.168.0.23)
+        ├── Service (LoadBalancer 192.0.2.11)
         └── dedicated PV + PVC (1 GiB NFS, separate path)
 ```
 
 Each app has its own PV and PVC. They live on the same NFS server but use
-different paths (`/srv/nfs4/homes/mr/openhab` and `/srv/nfs4/homes/mr/mqtt`),
+different paths (`/srv/nfs/example/openhab` and `/srv/nfs/example/mqtt`),
 so deleting one app does NOT affect the other's data.
+
+### Placeholders
+
+This repository is public, so its documents use example addresses (`192.0.2.0/24`), names and paths.
+The values in use are here:
+
+| Placeholder | Meaning | Real value |
+|-------------|---------|------------|
+| `192.0.2.10` | LoadBalancer IP of openHAB | `loadBalancerIP` in `kubernetes/openhab/service.yml` |
+| `192.0.2.11` | LoadBalancer IP of the MQTT broker | `loadBalancerIP` in `kubernetes/mqtt/service.yml` |
+| `192.0.2.20` | IP of the wallbox | not in this repository (router) |
+| `nfs.example` | NFS server | `spec.nfs.server` in both `pv.yml` files |
+| `/srv/nfs/example/...` | NFS directories | `spec.nfs.path` in both `pv.yml` files |
+| `<charge-point-id>` | ChargeBoxIdentity of the wallbox | openHAB UI, Thing `ocpp:chargepoint:main:jcme` |
+| `lora-gateway`, `<mqtt-user>` | Host name and MQTT user of the LoRa gateway | gateway settings |
 
 ## Deployment
 
@@ -148,7 +163,7 @@ that is no longer in Git.
 | readiness | - | 15 s | 5 s | 6 |
 | liveness | - | 30 s | 10 s | 3 |
 
-**Volume mounts** (all from PVC `mr-do-openhab-pvc-data`; NFS path = `/srv/nfs4/homes/mr/` + subPath)
+**Volume mounts** (all from PVC `mr-do-openhab-pvc-data`; NFS path = `/srv/nfs/example/` + subPath)
 
 | Container path | subPath on the volume | Content |
 |----------------|----------------------|---------|
@@ -188,7 +203,7 @@ The other `/openhab/conf` directories (for example `conf/tags`) come from the im
 | Setting | Value |
 |---------|-------|
 | Name | `mr-do-openhab-service` |
-| Type | `LoadBalancer`, `loadBalancerIP: 192.168.0.22` (MetalLB) |
+| Type | `LoadBalancer`, `loadBalancerIP: 192.0.2.10` (MetalLB) |
 | Selector | `app: mr-do-openhab` |
 
 | Name | Port | Target port | Protocol |
@@ -211,7 +226,7 @@ The other `/openhab/conf` directories (for example `conf/tags`) come from the im
 | Resources | requests `50m` CPU / `64Mi`; limits `200m` CPU / `256Mi` |
 | Probes | readiness TCP 1883 (delay 5 s, period 10 s); liveness TCP 1883 (delay 10 s, period 30 s) |
 | Volume mounts | `/mosquitto/data` ← PVC `mqtt-pvc-data` subPath `mqtt/data`; `/mosquitto/config/mosquitto.conf` ← ConfigMap `mqtt-config` key `mosquitto.conf` |
-| Service | `mqtt`, `LoadBalancer`, `loadBalancerIP: 192.168.0.23`: `mqtt` 1883/TCP, `mqtt-websockets` 9001/TCP |
+| Service | `mqtt`, `LoadBalancer`, `loadBalancerIP: 192.0.2.11`: `mqtt` 1883/TCP, `mqtt-websockets` 9001/TCP |
 
 `mosquitto.conf` (ConfigMap `mqtt-config`):
 
@@ -230,14 +245,14 @@ openHAB connects to the broker through the cluster Service name `mqtt`, port 188
 
 | App | PV | PVC | NFS path | Size | Access mode |
 |-----|----|-----|----------|------|-------------|
-| openHAB | `mr-do-openhab-pv-data` | `mr-do-openhab-pvc-data` | `/srv/nfs4/homes/mr/openhab` | 4 GiB | `ReadWriteMany` |
-| MQTT | `mqtt-pv-data` | `mqtt-pvc-data` | `/srv/nfs4/homes/mr/mqtt` | 1 GiB | `ReadWriteMany` |
+| openHAB | `mr-do-openhab-pv-data` | `mr-do-openhab-pvc-data` | `/srv/nfs/example/openhab` | 4 GiB | `ReadWriteMany` |
+| MQTT | `mqtt-pv-data` | `mqtt-pvc-data` | `/srv/nfs/example/mqtt` | 1 GiB | `ReadWriteMany` |
 
-Both PVs use NFS server `mr0.local`, `persistentVolumeReclaimPolicy: Retain`,
-`storageClassName: ""` and `volumeMode: Filesystem`. The PVCs bind by label
+Both PVs use NFS server `nfs.example`, `persistentVolumeReclaimPolicy: Retain`,
+`storageClassName: ""`, `volumeMode: Filesystem` and `nfs.readOnly: false`. The PVCs bind by label
 (`usage: mr-do-openhab-pv-data` / `usage: mqtt-pv-data`).
 
-Layout of the openHAB volume (`/srv/nfs4/homes/mr/openhab`):
+Layout of the openHAB volume (`/srv/nfs/example/openhab`):
 
 ```
 openhab/
@@ -306,22 +321,22 @@ vendor cloud. The Things are stored in jsondb, not in this repository.
 
 | Thing UID | Type | Configuration |
 |-----------|------|---------------|
-| `ocpp:server:main` | OCPP Server (bridge) | `port=8887`, `host=0.0.0.0`, `heartbeatInterval=300`, `requestTimeoutSeconds=30`, `pingInterval=0`, `clockAlignedDataInterval=-1`, `meterValueSampleInterval=-1`, `meterValuesData` empty (meter options unchanged on chargers), `chargerIds=[JCME321406521292]` (allow-list: other charge point ids are rejected), no `authPassword` (OCPP security profile 0, LAN only) |
-| `ocpp:chargepoint:main:jcme` | OCPP Charge Point (bridge) | `chargePointId=JCME321406521292`, `meterless=true` (no meter: the charger sends no MeterValues, the binding only sets `ClockAlignedDataInterval=0`) |
+| `ocpp:server:main` | OCPP Server (bridge) | `port=8887`, `host=0.0.0.0`, `heartbeatInterval=300`, `requestTimeoutSeconds=30`, `pingInterval=0`, `clockAlignedDataInterval=-1`, `meterValueSampleInterval=-1`, `meterValuesData` empty (meter options unchanged on chargers), `chargerIds=[<charge-point-id>]` (allow-list: other charge point ids are rejected), no `authPassword` (OCPP security profile 0, LAN only) |
+| `ocpp:chargepoint:main:jcme` | OCPP Charge Point (bridge) | `chargePointId=<charge-point-id>`, `meterless=true` (no meter: the charger sends no MeterValues, the binding only sets `ClockAlignedDataInterval=0`) |
 | `ocpp:connector:main:jcme:c1` | OCPP Connector | `connectorId=1`, `phases=3`, `nominalVoltage=230`, `remoteStartTag=openhab`, other options at their defaults |
 
 | Wallbox setting | Value |
 |-----------------|-------|
-| IP | `192.168.0.72` |
-| ChargeBoxIdentity (ChargePointID) | `JCME321406521292` |
-| OCPP backend URL | `ws://192.168.0.22:8887/` (the controller appends the ChargeBoxIdentity) |
+| IP | `192.0.2.20` |
+| ChargeBoxIdentity (ChargePointID) | `<charge-point-id>` |
+| OCPP backend URL | `ws://192.0.2.10:8887/` (the controller appends the ChargeBoxIdentity) |
 | OCPP version | 1.6-J (`TCP_IP_MODE_V2_tcpip=2`) |
 | Free charging | on (`FreeCharging_vehicleif=1`), mode `4` = full OCPP, fixed RFID UID `freecharging`, no authentication (`FreeChargingMode_ocpp`): plug-in starts charging also when openHAB is down; every session is an OCPP transaction |
 | Modbus TCP server | off (`TCPConfigOnOff_modbus_slave=0`, port 502 closed). It was on with HEMS register 1000 = 6 A, which capped charging at 6 A |
 | Phases | 3 (`PhasesNumber_custom=2` = three-phase system) |
 | Current limits | installation 16 A, operator 16 A |
 | Energy meter | none: OCPP sends no MeterValues (tested: `Current.Offered` every 30 s accepted, but nothing sent during a session), Modbus meter registers return `0xFFFFFFFF`. Charger meter settings at their original values: `MeterValuesSampledData_meter=Energy.Active.Import.Register`, `MeterValuesAlignedData_meter=Energy.Active.Import.Register`, `MeterValueSampleInterval_meter=0`, `ClockAlignedDataInterval_meter=0` |
-| Web UI | `http://192.168.0.72/`, operator login; API `GET/POST /json/login` (password = SHA-256 of password + token), `/json/settings.json`, `/json/dashboard.json` |
+| Web UI | `http://192.0.2.20/`, operator login; API `GET/POST /json/login` (password = SHA-256 of password + token), `/json/settings.json`, `/json/dashboard.json` |
 
 Charger behaviour (tested 2026-10-15):
 
@@ -369,7 +384,7 @@ Previous backend (offline since before the switch): `ws://be.elinc.de:8080/OCPPJ
 | `Wallbox_SessionDuration` | Number:Time | rule `Wallbox session duration` | `min`, `%.0f min` |
 | `Wallbox_TransactionId` | Number | `...:c1:transaction-id` (UNDEF when no session runs) | `%d` |
 | `Wallbox_SessionNumber` | Number | rule `Wallbox session number` (last transaction id, kept after the session ends) | `%d` |
-| `Wallbox_StartBlocked` | Switch | rule `Wallbox start watchdog` | `%s`, ON=Box does not start a session - reboot it in the box web UI (http://192.168.0.72), OFF=OK |
+| `Wallbox_StartBlocked` | Switch | rule `Wallbox start watchdog` | `%s`, ON=Box does not start a session - reboot it in the box web UI (http://192.0.2.20), OFF=OK |
 | `Wallbox_IdTag` | String | `...:c1:id-tag` | |
 | `Wallbox_Unlock` | Switch | `...:c1:unlock` (not on the page: `NotSupported`, fixed cable) | |
 | `Wallbox_Reset` | Switch | `ocpp:chargepoint:main:jcme:reset` (not on the page: soft reset is deferred and blocks sessions) | |
@@ -412,14 +427,17 @@ Things, items, rules and pages created in the UI are stored in
 
 | File | Content |
 |------|---------|
-| `conf/things/mqtt.things` | MQTT bridge `mqtt:broker:mosquitto` (host `mqtt`, port `1883`, clientId `openhab`, keepAlive `60`). No topic Things: the temperature/humidity sensors report through the Shelly binding; the LoRa water-level Thing `mqtt:topic:mosquitto:lora_sb_001` is UI-managed. |
+| `conf/things/mqtt.things` | MQTT bridge `mqtt:broker:mosquitto` (host `mqtt`, port `1883`, clientId `openhab`, keepAlive `60`, reconnect `true`). No topic Things: the temperature/humidity sensors report through the Shelly binding; the LoRa water-level Thing `mqtt:topic:mosquitto:lora_sb_001` is UI-managed. |
+| `conf/things/mobileAlerts.things` | Exec Thing `exec:command:mobilealertsAPI`: runs `/openhab/conf/scripts/mobileAlerts_REST_API.sh`, interval `400` s, timeout `15` s |
+| `conf/misc/exec.whitelist` | `/openhab/conf/scripts/mobileAlerts_REST_API.sh` |
+| `conf/services/runtime.cfg`, `basicui.cfg`, `openhabcloud.cfg` | Comments only, no setting (`addons.cfg`: see Installed add-ons) |
 | `conf/rules/wallbox.rules` | Wallbox power estimate and session duration (see section Wallbox). |
 | `conf/rules/kuhStahlSensoren.rules` | Parses the MobileAlerts JSON (`KuhstahlSensoren`, exec Thing, every 400 s) into `trocknungsanlage_Outside_Temp` (`devices[0].measurement.t1`) and `trocknungsanlage_Outside_Humidity` (`devices[0].measurement.h`). The script requests only the outside sensor; the drying plant sensors (before/after, roof) were removed on 2026-10-09 (no data since 2022/2023). A value is set to `UNDEF` when it is the MobileAlerts error code (`>= 43530`, probe not connected) or when the measurement timestamp `ts` is older than `3600` s (sensor no longer transmitting). |
 
 ### Water tank level (LoRa, UI-managed)
 
 The ultrasonic sensor `sb_001` sends a distance reading about every 45 s (often 1-3 min when LoRa
-packets are lost). The gateway `mr-lora-brocker` (client id `LORA_MQTT_Gateway`, user `mymqtt`)
+packets are lost). The gateway `lora-gateway` (client id `LORA_MQTT_Gateway`, user `<mqtt-user>`)
 publishes it to MQTT; openHAB processes it immediately:
 
 | Element | Value |
@@ -459,13 +477,13 @@ Notes:
 
 | Service | IP | Port | Protocol | Purpose |
 |---------|----|------|----------|---------|
-| openHAB | 192.168.0.22 | 80 → 8080 | TCP | Web UI (HTTP) |
-| openHAB | 192.168.0.22 | 8443 | TCP | Web UI (HTTPS) |
-| openHAB | 192.168.0.22 | 5683 | UDP | CoIoT peer |
-| openHAB | 192.168.0.22 | 5684 | TCP | CoAP secure |
-| openHAB | 192.168.0.22 | 8887 | TCP | OCPP central system for the wallbox (`ws://192.168.0.22:8887/<chargePointId>`) |
-| MQTT | 192.168.0.23 | 1883 | TCP | MQTT broker |
-| MQTT | 192.168.0.23 | 9001 | TCP | MQTT over WebSocket |
+| openHAB | 192.0.2.10 | 80 → 8080 | TCP | Web UI (HTTP) |
+| openHAB | 192.0.2.10 | 8443 | TCP | Web UI (HTTPS) |
+| openHAB | 192.0.2.10 | 5683 | UDP | CoIoT peer |
+| openHAB | 192.0.2.10 | 5684 | TCP | CoAP secure |
+| openHAB | 192.0.2.10 | 8887 | TCP | OCPP central system for the wallbox (`ws://192.0.2.10:8887/<charge-point-id>`) |
+| MQTT | 192.0.2.11 | 1883 | TCP | MQTT broker |
+| MQTT | 192.0.2.11 | 9001 | TCP | MQTT over WebSocket |
 
 ## Docker (standalone)
 
@@ -498,12 +516,12 @@ host `mqtt`: in Kubernetes that is the Service name, in Compose the container na
 
 ## CI
 
-`.github/workflows/check-secrets.yml` runs `scripts/check-no-secrets.sh .` on every pull
+`.github/workflows/check-secrets.yml` (runner `ubuntu-latest`, `actions/checkout@v4`) runs `scripts/check-no-secrets.sh .` on every pull
 request to `main` and every push to `main`. The script fails on plain-text
 password/token values in YAML, hardcoded credential literals in `*.sh`, `*.py`,
 `*.conf`, `*.ini` and `*.cfg` files, hardcoded NFS server IPs and committed
 `last-applied-configuration` annotations. Run it locally with
-`bash scripts/check-no-secrets.sh .`.
+`bash scripts/check-no-secrets.sh .` (argument: the path to search, default `.`).
 
 `scripts/openhab-health-check.py` prints pod, REST, thing and log status. It connects to
 the k3s control-plane node with SSH as `mr`, reading the password from `MR0_SSH_PASSWORD`
@@ -517,7 +535,7 @@ kubernetes/
 ├── openhab/
 │   ├── app.yaml             # ArgoCD Application: mr-do-openhab
 │   ├── deployment.yml       # openHAB Deployment (image, JVM options, probes, resources, mounts)
-│   ├── service.yml          # openHAB Service (LoadBalancer 192.168.0.22)
+│   ├── service.yml          # openHAB Service (LoadBalancer 192.0.2.10)
 │   ├── pv.yml               # PersistentVolume (NFS)
 │   ├── pvc.yml              # PersistentVolumeClaim
 │   ├── apply.sh             # Deploy + verify
