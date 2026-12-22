@@ -534,19 +534,29 @@ login to a cluster node that has `kubectl`, `curl`, `systemctl` and the NFS serv
 python3 scripts/openhab-health-check.py --host <node> --url http://192.0.2.10
 ```
 
+The default login command needs an SSH key on the node. If the node accepts no SSH key, use a login wrapper
+(`--lock-command` is needed only when `server-lock` is not on the `PATH`):
+
+```bash
+python3 scripts/openhab-health-check.py --host <node> --ssh-command /path/to/wrapper \
+  --lock-command /path/to/server-lock --url http://192.0.2.10
+```
+
 | Option | Variable | Default | Meaning |
 |--------|----------|---------|---------|
 | `--host` | `OPENHAB_SSH_HOST` | none, required | Cluster node, as known to ssh and to the server lock |
 | `--ssh-command` | `OPENHAB_SSH_COMMAND` | `ssh -o BatchMode=yes {host}` | Login command. `{host}` is replaced, the remote command is appended as one argument. For another user: `ssh -o BatchMode=yes -l <user> {host}`. A login wrapper without `{host}` must log in to the same host |
 | `--lock-command` | `OPENHAB_LOCK_COMMAND` | `server-lock` (from `PATH`) | Server lock program, called as `<lock command> check <host>` |
 | `--url` | `OPENHAB_URL` | none: check left out | Web UI address, requested from the cluster node |
-| `--timeout` | `OPENHAB_SSH_TIMEOUT` | `30` | Seconds to wait for each remote command |
+| `--timeout` | `OPENHAB_SSH_TIMEOUT` | `30` | Seconds to wait for each remote command and each lock check: a number above 0, at most `86400` |
 
 An option wins over its variable. The script reads no password: the login uses the SSH key or agent, or
 the login wrapper.
 
-**Server lock.** Before the first connection the script runs the lock command. Only exit code 0 means
-unlocked; a locked host, an unknown host or a missing lock command stops the script.
+**Server lock.** Before every remote command (up to nine per run) the script runs the lock command. Only
+exit code 0 means unlocked; a locked host, an unknown host, a missing lock command or one that gives no
+answer in time stops the script, also in the middle of the report. The report leaves out the notice
+`<name>: UNLOCKED ...` that the lock command, or a login wrapper as its first line, prints.
 
 | Exit code | Meaning |
 |-----------|---------|
@@ -557,7 +567,8 @@ unlocked; a locked host, an unknown host or a missing lock command stops the scr
 
 Fixed in the script: namespace and Deployment `mr-do-openhab`, MQTT pod label `app=mqtt`, REST address
 `http://localhost:8080/rest/` inside the pod. REST calls run without credentials, so `/rest/things`
-answers HTTP 401 and the thing list is not shown.
+answers HTTP 401 and the thing list is not shown. Any other REST failure is shown as `(failed: <reason>)`:
+the last error line of the command, `no answer`, or `unexpected answer` (not the JSON type of that endpoint).
 
 Tests (no live host, standard library only): `python3 -m unittest discover -s tests`.
 

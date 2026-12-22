@@ -136,6 +136,18 @@ class HealthCheckTest(unittest.TestCase):
         self.assertIn("invalid ssh command", res.stderr)
         self.assertEqual(self.log("lock.log"), [])
 
+    def test_unusable_timeout_is_a_usage_error(self):
+        for value in ("nan", "inf", "-inf", "0", "-1", "1e300", "soon"):
+            for source in ("option", "variable"):
+                with self.subTest(value=value, source=source):
+                    if source == "option":
+                        res = self.check("--host", "example", f"--timeout={value}")
+                    else:
+                        res = self.check("--host", "example", OPENHAB_SSH_TIMEOUT=value)
+                    self.assertEqual(res.returncode, 2, res.stderr)
+                    self.assertIn("argument --timeout", res.stderr)
+                    self.assertEqual(self.log("lock.log") + self.log("ssh.log"), [])
+
     # --- server lock -------------------------------------------------------------------------
 
     def test_locked_host_is_refused_before_any_connection(self):
@@ -143,6 +155,7 @@ class HealthCheckTest(unittest.TestCase):
         res = self.check("--host", "example")
         self.assertEqual(res.returncode, 3)
         self.assertIn("example: LOCKED by owner rule", res.stderr)
+        self.assertEqual(res.stdout, "")
         self.assertEqual(self.log("ssh.log"), [])
 
     def test_any_lock_command_failure_counts_as_locked(self):
@@ -158,9 +171,33 @@ class HealthCheckTest(unittest.TestCase):
         self.assertIn("server-lock", res.stderr)
         self.assertEqual(self.log("ssh.log"), [])
 
-    def test_lock_is_checked_for_the_given_host(self):
+    def test_hanging_lock_command_counts_as_locked(self):
+        self.stub("server-lock", "#!/bin/sh\nexec sleep 10\n")
+        res = self.check("--host", "example", "--timeout", "0.5")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("server-lock", res.stderr)
+        self.assertIn("no answer within 0.5 s", res.stderr)
+        self.assertEqual(self.log("ssh.log"), [])
+
+    def test_lock_is_checked_for_the_given_host_before_every_command(self):
         self.assertEqual(self.check("--host", "example").returncode, 0)
-        self.assertEqual(self.log("lock.log"), ["check example"])
+        commands = len(self.log("ssh.log"))
+        self.assertGreater(commands, 1)
+        self.assertEqual(self.log("lock.log"), ["check example"] * commands)
+
+    def test_host_locked_during_the_run_gets_no_further_command(self):
+        self.stub("server-lock", '#!/bin/sh\necho x >> "$SAMPLES/lock.log"\n'
+                                 '[ "$(wc -l < "$SAMPLES/lock.log")" -le 3 ] || exit 3\n')
+        res = self.check("--host", "example")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("example is locked", res.stderr)
+        self.assertEqual(len(self.log("ssh.log")), 3)
+
+    def test_notice_of_the_lock_command_is_not_part_of_the_report(self):
+        self.stub("server-lock", "#!/bin/sh\necho \"$2: UNLOCKED for task 'x'\"\n")
+        res = self.check("--host", "example")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("UNLOCKED", res.stdout)
 
     def test_wrapper_that_reports_the_lock_during_the_run_stops_the_script(self):
         self.stub("wrapper", "#!/bin/sh\necho 'example: LOCKED' >&2\nexit 3\n")
@@ -184,7 +221,7 @@ class HealthCheckTest(unittest.TestCase):
 
     def test_argument_wins_over_the_environment(self):
         self.check("--host", "example", OPENHAB_SSH_HOST="former-server")
-        self.assertEqual(self.log("lock.log"), ["check example"])
+        self.assertEqual(set(self.log("lock.log")), {"check example"})
 
     def test_failed_login_is_reported(self):
         self.stub("ssh", "#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
@@ -221,13 +258,54 @@ class HealthCheckTest(unittest.TestCase):
         self.sample("items.err", 'Defaulted container "openhab" out of: openhab, init (init)\n')
         self.assertIn("Items: 2", self.check("--host", "example").stdout.splitlines())
 
-    def test_rest_not_ready_is_reported(self):
+    def test_rest_failure_is_reported_with_its_reason(self):
         for name in ("root", "items", "sitemaps"):
             (self.samples / name).unlink()
             self.sample(name + ".err", REFUSED + "\n")
         out = self.check("--host", "example").stdout.splitlines()
-        for line in ("REST API: (not ready)", "Items: (not ready)", "Sitemaps: (not ready)"):
-            self.assertIn(line, out)
+        for name in ("REST API", "Items", "Sitemaps"):
+            self.assertIn(f"{name}: (failed: {REFUSED})", out)
+
+    def test_missing_kubectl_is_named_as_the_reason(self):
+        self.stub("kubectl", "#!/bin/sh\necho 'sh: 1: kubectl: not found' >&2\nexit 127\n")
+        out = self.check("--host", "example").stdout.splitlines()
+        for name in ("REST API", "Items", "Things", "Sitemaps"):
+            self.assertIn(f"{name}: (failed: sh: 1: kubectl: not found)", out)
+
+    def test_kubectl_container_notice_is_not_taken_for_the_reason(self):
+        (self.samples / "items").unlink()
+        self.sample("items.err", 'Defaulted container "openhab" out of: openhab, init (init)\n')
+        out = self.check("--host", "example").stdout.splitlines()
+        self.assertIn("Items: (failed: command terminated with exit code 1)", out)
+
+    def test_silent_rest_failure_is_reported(self):
+        self.sample("items", "")
+        self.assertIn("Items: (failed: no answer)", self.check("--host", "example").stdout.splitlines())
+
+    def test_unexpected_rest_answer_is_reported(self):
+        (self.samples / "things.err").unlink()
+        for name, title, valid, answers in (
+                ("root", "REST API", "{}", ("<html>", "null", "5", "[]", '"x"')),
+                ("items", "Items", "[]", ("<html>", "null", "5", "{}", '"x"')),
+                ("things", "Things", "[]", ("<html>", "null", "5", '{"a": 1}', '"x"'))):
+            for answer in answers:
+                with self.subTest(name=name, answer=answer):
+                    self.sample(name, answer)
+                    res = self.check("--host", "example")
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertIn(f"{title}: (failed: unexpected answer)", res.stdout.splitlines())
+            self.sample(name, valid)
+
+    def test_missing_or_malformed_json_fields_are_shown_as_unknown(self):
+        self.sample("root", json.dumps({"runtimeInfo": None}))
+        self.sample("things", json.dumps([None, {"label": "Wallbox", "statusInfo": "x"}, {"statusInfo": {}}]))
+        (self.samples / "things.err").unlink()
+        res = self.check("--host", "example")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = res.stdout.splitlines()
+        self.assertIn("REST API: openHAB ?, TZ=?", out)
+        start = out.index("Things: 3")
+        self.assertEqual(out[start + 1:start + 4], ["  ?: ?", "  Wallbox: ?", "  ?: ?"])
 
     def test_error_count_is_shown(self):
         self.sample("errors", "17\n")
@@ -246,6 +324,14 @@ class HealthCheckTest(unittest.TestCase):
     def test_lock_banner_of_a_login_wrapper_is_removed(self):
         self.stub("wrapper", SSH.replace("exec sh", "echo \"example: UNLOCKED for task 'x'\"\nexec sh"))
         res = self.check("--host", "example", "--ssh-command", "wrapper")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("UNLOCKED", res.stdout)
+        self.assertIn("Items: 2", res.stdout.splitlines())
+        self.assertIn("NFS: active", res.stdout.splitlines())
+
+    def test_lock_banner_with_another_name_of_the_host_is_removed(self):
+        self.stub("wrapper", SSH.replace("exec sh", "echo \"example: UNLOCKED for task 'x'\"\nexec sh"))
+        res = self.check("--host", "192.0.2.5", "--ssh-command", "wrapper")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertNotIn("UNLOCKED", res.stdout)
         self.assertIn("Items: 2", res.stdout.splitlines())
