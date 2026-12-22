@@ -21,6 +21,7 @@ Thumbs.db
 *.orig
 
 # Temporary / generated
+__pycache__/
 tmp/
 *.tmp
 feature-user-specific-mounts.patch

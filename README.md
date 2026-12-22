@@ -523,10 +523,43 @@ password/token values in YAML, hardcoded credential literals in `*.sh`, `*.py`,
 `last-applied-configuration` annotations. Run it locally with
 `bash scripts/check-no-secrets.sh .` (argument: the path to search, default `.`).
 
-`scripts/openhab-health-check.py` prints pod, REST, thing and log status. It connects to
-the k3s control-plane node with SSH as `mr`, reading the password from `MR0_SSH_PASSWORD`
-(fallback: `MR_SSH_PASSWORD`), and requires `paramiko`. REST calls run inside the pod
-without credentials, so `/rest/things` answers HTTP 401 and the thing list is not shown.
+## Health check (`scripts/openhab-health-check.py`)
+
+Prints the pods, the REST API version and time zone, the number of items, things and sitemaps, the
+number of `ERROR` lines in `/openhab/userdata/logs/openhab.log`, the state of `nfs-server`, the MQTT pod
+and the HTTP code of the web UI. It only reads. It needs Python 3.10+ (standard library only) and an SSH
+login to a cluster node that has `kubectl`, `curl`, `systemctl` and the NFS server.
+
+```bash
+python3 scripts/openhab-health-check.py --host <node> --url http://192.0.2.10
+```
+
+| Option | Variable | Default | Meaning |
+|--------|----------|---------|---------|
+| `--host` | `OPENHAB_SSH_HOST` | none, required | Cluster node, as known to ssh and to the server lock |
+| `--ssh-command` | `OPENHAB_SSH_COMMAND` | `ssh -o BatchMode=yes {host}` | Login command. `{host}` is replaced, the remote command is appended as one argument. For another user: `ssh -o BatchMode=yes -l <user> {host}`. A login wrapper without `{host}` must log in to the same host |
+| `--lock-command` | `OPENHAB_LOCK_COMMAND` | `server-lock` (from `PATH`) | Server lock program, called as `<lock command> check <host>` |
+| `--url` | `OPENHAB_URL` | none: check left out | Web UI address, requested from the cluster node |
+| `--timeout` | `OPENHAB_SSH_TIMEOUT` | `30` | Seconds to wait for each remote command |
+
+An option wins over its variable. The script reads no password: the login uses the SSH key or agent, or
+the login wrapper.
+
+**Server lock.** Before the first connection the script runs the lock command. Only exit code 0 means
+unlocked; a locked host, an unknown host or a missing lock command stops the script.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Report printed. Read it: a problem in the report does not change the exit code |
+| 1 | Login failed or timed out |
+| 2 | Wrong usage |
+| 3 | Host locked, or lock state unknown |
+
+Fixed in the script: namespace and Deployment `mr-do-openhab`, MQTT pod label `app=mqtt`, REST address
+`http://localhost:8080/rest/` inside the pod. REST calls run without credentials, so `/rest/things`
+answers HTTP 401 and the thing list is not shown.
+
+Tests (no live host, standard library only): `python3 -m unittest discover -s tests`.
 
 ## Files
 
@@ -556,6 +589,8 @@ openhab-config-staging/
 scripts/
 ├── check-no-secrets.sh      # CI secrets guard
 └── openhab-health-check.py  # Health check over SSH
+tests/
+└── test_openhab_health_check.py  # Tests of the health check with sample output
 ```
 
 ## Credits
