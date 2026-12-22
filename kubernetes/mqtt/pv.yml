@@ -1,6 +1,6 @@
 # ── Environment-specific ──
-# NFS server IP (192.168.0.200 = mr0) and path are deployment-specific.
-# Path /srv/nfs4/homes/mr/mqtt should be on the same NFS share as openhab
+# The NFS server and directory (spec.nfs below) are deployment-specific.
+# The directory should be on the same NFS share as the one of openHAB
 # so both apps can share the underlying volume if desired.
 #
 apiVersion: v1
