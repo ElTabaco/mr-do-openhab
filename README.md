@@ -163,7 +163,7 @@ that is no longer in Git.
 | readiness | - | 15 s | 5 s | 6 |
 | liveness | - | 30 s | 10 s | 3 |
 
-**Volume mounts** (all from PVC `mr-do-openhab-pvc-data`; NFS path = `/srv/nfs/example/` + subPath)
+**Volume mounts** (all from PVC `mr-do-openhab-pvc-data`; NFS path = `/srv/nfs/example/openhab/` + subPath)
 
 | Container path | subPath on the volume | Content |
 |----------------|----------------------|---------|

@@ -1,7 +1,6 @@
 # ── Environment-specific ──
-# The NFS server IP (192.168.0.200 = mr0) and path (/srv/nfs4/homes/mr/openhab) are
-# specific to this deployment. Update these values when deploying to a
-# different cluster or NFS server.
+# The NFS server and directory (spec.nfs below) are specific to this deployment.
+# Update these values when deploying to a different cluster or NFS server.
 #
 apiVersion: v1
 kind: PersistentVolume
